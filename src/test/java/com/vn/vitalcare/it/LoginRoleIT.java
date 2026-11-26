@@ -7,8 +7,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.vn.vitalcare.identity.user.entity.User;
-import com.vn.vitalcare.share.security.JwtService;
+import com.vn.vitalcare.domain.security.user.User;
+import com.vn.vitalcare.shared.security.JwtService;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;

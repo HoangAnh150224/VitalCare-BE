@@ -1,7 +1,7 @@
 package com.vn.vitalcare.it;
 
-import com.vn.vitalcare.care.registration.service.OtpSender;
-import com.vn.vitalcare.care.registration.entity.VerificationPurpose;
+import com.vn.vitalcare.module.care.registration.service.OtpSender;
+import com.vn.vitalcare.domain.care.registration.VerificationPurpose;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.boot.test.context.TestConfiguration;

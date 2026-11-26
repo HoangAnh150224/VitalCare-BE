@@ -17,8 +17,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.vn.vitalcare.care.registration.entity.VerificationPurpose;
-import com.vn.vitalcare.care.registration.service.OtpSender;
+import com.vn.vitalcare.domain.care.registration.VerificationPurpose;
+import com.vn.vitalcare.module.care.registration.service.OtpSender;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;

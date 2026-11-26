@@ -1,7 +1,7 @@
 package com.vn.vitalcare.config;
 
-import com.vn.vitalcare.identity.auth.controller.AuthVersionAdvice;
-import com.vn.vitalcare.share.web.ListResponse;
+import com.vn.vitalcare.module.security.auth.api.AuthVersionAdvice;
+import com.vn.vitalcare.shared.web.ListResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
