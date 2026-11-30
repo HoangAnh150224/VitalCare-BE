@@ -19,9 +19,7 @@ import com.vn.vitalcare.domain.billing.invoice.PaymentStatus;
 import com.vn.vitalcare.module.billing.invoice.repo.InvoiceRepository;
 import com.vn.vitalcare.module.billing.invoice.api.dto.InvoiceResponse;
 import com.vn.vitalcare.module.billing.invoice.service.Invoices;
-import com.vn.vitalcare.module.billing.invoice.service.Invoices.Settlement.Outcome;
 import com.vn.vitalcare.module.billing.invoice.repo.PaymentRepository;
-import com.vn.vitalcare.module.billing.vnpay.service.VnpayClient;
 import com.vn.vitalcare.module.clinic.clinic.service.ClinicService;
 import com.vn.vitalcare.module.care.customer.service.CustomerService;
 import com.vn.vitalcare.module.care.serviceorder.repo.ServiceOrderRepository;
@@ -65,19 +63,16 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * What a bill guarantees (Report 1 FE-23): the visit and its services at the
- * prices they were ordered at, settled once, and a VNPay answer believed only
- * when signed, for the right amount, the first time.
+ * prices they were ordered at, settled once at the counter or by a transfer.
  */
 class BillingTest {
 
     private static final UUID CLINIC = UUID.fromString("5b1f8c2e-6a3d-4f7e-9c41-2d8e0a7b3c19");
     private static final Instant NOW = Instant.parse("2026-10-26T03:00:00Z");
-    private static final String SECRET = "TESTSECRETTESTSECRETTESTSECRET12";
 
     private InvoiceRepository invoices;
     private PaymentRepository payments;
     private ServiceOrderRepository orders;
-    private VnpayClient vnpay;
     private CustomerService customers;
     private AppointmentService appointments;
     private Invoices service;
@@ -117,12 +112,10 @@ class BillingTest {
         when(payments.findByTransactionCodeForUpdate(any()))
                 .thenAnswer(invocation -> Optional.ofNullable(byRef.get(invocation.<String>getArgument(0))));
 
-        vnpay = new VnpayClient("TESTTMN1", SECRET, "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html",
-                "http://localhost:8080/api/payments/vnpay/return", clock);
         customers = mock(CustomerService.class);
         appointments = mock(AppointmentService.class);
         service = new Invoices(invoices, payments, orders, catalog, appointments,
-                customers, clinicService, () -> Optional.of(CLINIC), vnpay,
+                customers, clinicService, () -> Optional.of(CLINIC),
                 new ClinicRowLevel(() -> CLINIC), mock(EntityManager.class),
                 mock(org.springframework.context.ApplicationEventPublisher.class), clock);
 
@@ -359,103 +352,7 @@ class BillingTest {
         assertTrue(byRef.isEmpty());
     }
 
-    @Test
-    @DisplayName("the counter does not take money while the patient is on VNPay's page")
-    @SuppressWarnings("unchecked")
-    void counterWaitsForAnOnlineAttempt() {
-        Invoice invoice = issued();
-        when(invoices.findOne(any(Specification.class))).thenReturn(Optional.of(invoice));
-        when(invoices.findForUpdate(42L)).thenReturn(Optional.of(invoice));
-        Payment online = new Payment(invoice, invoice.getTotalAmount(), PaymentMethod.VNPAY, "42-000009");
-        ReflectionTestUtils.setField(online, "createdAt", NOW.minusSeconds(120));
-        invoice.getPayments().add(online);
-
-        assertThrows(ConflictException.class, () -> service.payAtCounter(42L, PaymentMethod.CASH));
-        ReflectionTestUtils.setField(online, "createdAt", NOW.minusSeconds(16 * 60));
-        assertEquals(InvoiceStatus.PAID, service.payAtCounter(42L, PaymentMethod.CASH).status(),
-                "an attempt older than its URL's 15 minutes no longer holds the bill");
-    }
-
-    @Test
-    @DisplayName("the payment URL is signed, and carries the amount times 100")
-    void paymentUrlIsSigned() {
-        String url = vnpay.paymentUrl("42-123456", new BigDecimal("250000"), "Thanh toan hoa don HD-1", "1.2.3.4");
-        Map<String, String> params = query(url);
-
-        assertEquals("25000000", params.get("vnp_Amount"));
-        assertEquals("TESTTMN1", params.get("vnp_TmnCode"));
-        assertTrue(vnpay.verify(params), "the gateway's own check of our signature passes");
-        params.put("vnp_Amount", "100");
-        assertFalse(vnpay.verify(params), "a changed parameter breaks it");
-    }
-
-    @Test
-    @DisplayName("a signed success settles the bill once; a replay finds it settled")
-    @SuppressWarnings("unchecked")
-    void vnpaySuccessOnce() {
-        Invoice invoice = pendingVnpay("42-000001");
-
-        assertEquals(Outcome.PAID, service.settleVnpay(answer("42-000001", "15000000", "00")).outcome());
-        assertEquals(InvoiceStatus.PAID, invoice.getStatus());
-        assertEquals(Outcome.ALREADY_PAID, service.settleVnpay(answer("42-000001", "15000000", "00")).outcome());
-    }
-
-    @Test
-    @DisplayName("an unsigned, re-priced or failed answer does not settle the bill")
-    void vnpayRefusals() {
-        Invoice invoice = pendingVnpay("42-000002");
-
-        Map<String, String> forged = answer("42-000002", "15000000", "00");
-        forged.put("vnp_SecureHash", "00" + forged.get("vnp_SecureHash").substring(2));
-        assertEquals(Outcome.BAD_SIGNATURE, service.settleVnpay(forged).outcome());
-        assertEquals(Outcome.BAD_AMOUNT, service.settleVnpay(answer("42-000002", "100", "00")).outcome());
-        assertEquals(Outcome.FAILED, service.settleVnpay(answer("42-000002", "15000000", "24")).outcome());
-        assertEquals(InvoiceStatus.UNPAID, invoice.getStatus(), "a cancelled payment leaves the bill to pay again");
-    }
-
     // --- helpers ------------------------------------------------------------------
-
-    private Invoice pendingVnpay(String ref) {
-        Invoice invoice = issued();
-        when(invoices.findForUpdate(42L)).thenReturn(Optional.of(invoice));
-        Payment payment = new Payment(invoice, invoice.getTotalAmount(), PaymentMethod.VNPAY, ref);
-        byRef.put(ref, payment);
-        return invoice;
-    }
-
-    /** What VNPay sends back, signed with the merchant secret the way VNPay signs it. */
-    private static Map<String, String> answer(String ref, String amount, String code) {
-        Map<String, String> params = new TreeMap<>();
-        params.put("vnp_TmnCode", "TESTTMN1");
-        params.put("vnp_TxnRef", ref);
-        params.put("vnp_Amount", amount);
-        params.put("vnp_ResponseCode", code);
-        params.put("vnp_TransactionStatus", code);
-        params.put("vnp_TransactionNo", "14000000");
-        params.put("vnp_OrderInfo", "Thanh toan hoa don");
-        String data = params.entrySet().stream()
-                .map(e -> e.getKey() + "=" + java.net.URLEncoder.encode(e.getValue(), StandardCharsets.US_ASCII))
-                .collect(Collectors.joining("&"));
-        params.put("vnp_SecureHash", hmac(data));
-        return params;
-    }
-
-    private static String hmac(String data) {
-        try {
-            Mac mac = Mac.getInstance("HmacSHA512");
-            mac.init(new SecretKeySpec(SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
-            return HexFormat.of().formatHex(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    private static Map<String, String> query(String url) {
-        return java.util.Arrays.stream(URI.create(url).getRawQuery().split("&"))
-                .map(pair -> pair.split("=", 2))
-                .collect(Collectors.toMap(kv -> kv[0], kv -> URLDecoder.decode(kv[1], StandardCharsets.US_ASCII),
-                        (a, b) -> b, TreeMap::new));
-    }
 
     private Invoice issued() {
         return service.issueExam(appointment());
@@ -494,62 +391,6 @@ class BillingTest {
         return service;
     }
 // ---- FE-23 Online Payment from the portal and following a rescheduled visit (Report-5.1, sheet BE_Gaps) ----
-
-    private Invoice mine() {
-        Invoice invoice = issued();
-        Customer me = new Customer();
-        ReflectionTestUtils.setField(me, "id", 1L);
-        when(customers.getForCurrentUser()).thenReturn(me);
-        when(invoices.findOwn(1L)).thenReturn(java.util.List.of(invoice));
-        when(invoices.findForUpdate(42L)).thenReturn(Optional.of(invoice));
-        return invoice;
-    }
-
-    @Test
-    @DisplayName("BG-01 paying one of my bills online: a pending VNPay attempt and the signed URL for its total")
-    void onlineStartsAPendingAttempt() {
-        Invoice invoice = mine();
-        Map<String, String> params = query(service.startVnpayForInvoice(42L, "1.2.3.4"));
-        assertEquals("15000000", params.get("vnp_Amount"));
-        assertTrue(params.get("vnp_TxnRef").startsWith("42-"));
-        assertTrue(params.get("vnp_OrderInfo").contains(invoice.getInvoiceNumber()));
-        assertTrue(vnpay.verify(params));
-        Payment attempt = byRef.get(params.get("vnp_TxnRef"));
-        assertEquals(PaymentMethod.VNPAY, attempt.getMethod());
-        assertEquals(InvoiceStatus.UNPAID, invoice.getStatus());
-    }
-
-    @Test
-    @DisplayName("BG-02 a settled bill cannot be paid online again")
-    void onlineRefusesASettledBill() {
-        Invoice invoice = mine();
-        invoice.markPaid(java.time.OffsetDateTime.now());
-        assertEquals("This bill is already settled",
-                assertThrows(ConflictException.class, () -> service.startVnpayForInvoice(42L, "1.2.3.4")).getMessage());
-    }
-
-    @Test
-    @DisplayName("BG-03 somebody else's bill is not found")
-    void onlineOnlyForMyOwnBills() {
-        mine();
-        assertThrows(com.vn.vitalcare.shared.exception.ResourceNotFoundException.class,
-                () -> service.startVnpayForInvoice(99L, "1.2.3.4"));
-    }
-
-    @Test
-    @DisplayName("BG-04 with VNPay not configured, online payment is refused and says why")
-    void onlineNotSetUp() {
-        mine();
-        Invoices offline = new Invoices(invoices, payments, orders, mock(MedicalServiceCatalog.class), appointments,
-                customers, mock(ClinicService.class), () -> Optional.of(CLINIC),
-                new VnpayClient("", "", "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html", "http://localhost/return",
-                        Clock.fixed(NOW, ZoneOffset.UTC)),
-                new ClinicRowLevel(() -> CLINIC), mock(EntityManager.class),
-                mock(org.springframework.context.ApplicationEventPublisher.class), Clock.fixed(NOW, ZoneOffset.UTC));
-        assertEquals(false, offline.onlinePaymentEnabled());
-        assertEquals("Online payment is not set up for this clinic yet",
-                assertThrows(ConflictException.class, () -> offline.startVnpayForInvoice(42L, "1.2.3.4")).getMessage());
-    }
 
     @Test
     @DisplayName("BG-05 a rescheduled visit's unpaid bill follows it to its clinic and patient; a paid one stays")

@@ -5,7 +5,7 @@ controller → Bean Validation → service → repository / SQL → database, an
 the only stand-ins are for systems outside it:
 
 - the SMS gateway (`TextedCodes` keeps the last code "texted" to a number, so a test types it like a person would);
-- the payment gateways SePay and VNPay, whose calls `BillingIT` signs with test secrets the way they sign theirs;
+- the payment gateway SePay, whose calls `BillingIT` signs with a test secret the way it signs its own;
 - the MQTT broker, whose authentication hooks `SyncIT` calls with a test hook secret.
 
 ## Two kinds of suite

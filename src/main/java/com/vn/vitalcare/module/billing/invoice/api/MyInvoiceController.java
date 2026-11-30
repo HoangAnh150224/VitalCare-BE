@@ -7,12 +7,9 @@ import com.vn.vitalcare.module.billing.Vnd;
 import com.vn.vitalcare.module.billing.sepay.service.BankTransfer;
 import com.vn.vitalcare.domain.billing.invoice.InvoiceStatus;
 import com.vn.vitalcare.shared.security.Permissions;
-import jakarta.servlet.http.HttpServletRequest;
-import java.util.Map;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -34,7 +31,7 @@ public class MyInvoiceController {
 
     /**
      * The visit's examination bill (BF-02: paid before the visit queues), and
-     * whether it can be paid online here.
+     * where to transfer the money for it.
      */
     @GetMapping
     @PreAuthorize("hasAuthority('" + Permissions.MY_APPOINTMENTS_READ + "')")
@@ -44,14 +41,7 @@ public class MyInvoiceController {
         BankTransfer.Instructions instructions = transfer.enabled() && invoice.status() == InvoiceStatus.UNPAID
                 ? transfer.instructionsFor(invoice.id(), Vnd.of(invoice.totalAmount()).longValueExact())
                 : null;
-        return new OwnInvoice(invoice, service.onlinePaymentEnabled(), instructions);
-    }
-
-    /** Starts a VNPay payment: the URL to send the customer to. */
-    @PostMapping("/vnpay")
-    @PreAuthorize("hasAuthority('" + Permissions.MY_APPOINTMENTS_WRITE + "')")
-    public Map<String, String> payOnline(@PathVariable Long appointmentId, HttpServletRequest request) {
-        return Map.of("url", service.startVnpay(appointmentId, clientIp(request)));
+        return new OwnInvoice(invoice, instructions);
     }
 
     /** Every bill of the visit — its examination's, then each ordered service's — each with how to pay it. */
@@ -65,18 +55,9 @@ public class MyInvoiceController {
         BankTransfer.Instructions instructions = transfer.enabled() && invoice.status() == InvoiceStatus.UNPAID
                 ? transfer.instructionsFor(invoice.id(), Vnd.of(invoice.totalAmount()).longValueExact())
                 : null;
-        return new OwnInvoice(invoice, service.onlinePaymentEnabled(), instructions);
+        return new OwnInvoice(invoice, instructions);
     }
 
-    public record OwnInvoice(InvoiceResponse invoice, boolean onlinePayment, BankTransfer.Instructions transfer) {
-    }
-
-    /** The first hop of X-Forwarded-For behind a proxy (Railway), else the connection's own address. */
-    static String clientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
+    public record OwnInvoice(InvoiceResponse invoice, BankTransfer.Instructions transfer) {
     }
 }

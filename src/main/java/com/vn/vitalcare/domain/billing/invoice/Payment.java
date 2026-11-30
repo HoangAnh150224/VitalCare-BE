@@ -16,10 +16,9 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
 /**
- * One attempt to pay a bill. A counter payment is paid on the spot; an
- * online one starts {@link PaymentStatus#PENDING} and is settled by the
- * gateway's answer, matched on {@link #transactionCode} (VNPay's
- * {@code vnp_TxnRef}).
+ * One attempt to pay a bill: taken at the counter, or a bank transfer SePay
+ * reported, kept under {@link #transactionCode} so the same one is never
+ * recorded twice.
  */
 @Entity
 @Table(name = "payment")
@@ -48,11 +47,11 @@ public class Payment extends BaseEntity {
     @Column(name = "transaction_code", length = 128, unique = true)
     private String transactionCode;
 
-    /** The gateway's answer code (VNPay {@code vnp_ResponseCode}); null at the counter. */
+    /** Why an attempt did not settle the bill (a transfer short of the total: {@code SHORT}); null when paid. */
     @Column(name = "response_code", length = 8)
     private String responseCode;
 
-    /** The gateway's own reference (VNPay {@code vnp_TransactionNo}). */
+    /** The bank's own reference of a transfer, as SePay reports it. */
     @Column(name = "provider_ref", length = 64)
     private String providerRef;
 

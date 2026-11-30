@@ -109,10 +109,6 @@ public class SecurityConfig {
                         // cap) are what guard it instead.
                         .requestMatchers(HttpMethod.POST, "/api/auth/password-reset", "/api/auth/password-reset/otp",
                                 "/api/auth/password-reset/otp/check").permitAll()
-                        // VNPay's answers: the customer's browser coming back,
-                        // and VNPay's own server. Neither holds a token; the
-                        // signature on the parameters is checked instead.
-                        .requestMatchers(HttpMethod.GET, "/api/payments/vnpay/return", "/api/payments/vnpay/ipn").permitAll()
                         // SePay's webhook: proven by its HMAC signature, checked in SepayController.
                         .requestMatchers(HttpMethod.POST, "/api/payments/sepay/webhook").permitAll()
                         // The public site: what a visitor reads before signing

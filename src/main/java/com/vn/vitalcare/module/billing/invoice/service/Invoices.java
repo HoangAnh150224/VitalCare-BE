@@ -9,7 +9,6 @@ import com.vn.vitalcare.module.care.appointment.service.VisitEvents;
 import com.vn.vitalcare.module.clinic.examroom.service.ExamRoomEvents;
 import com.vn.vitalcare.module.billing.Vnd;
 import com.vn.vitalcare.module.billing.catalog.service.MedicalServiceCatalog;
-import com.vn.vitalcare.module.billing.vnpay.service.VnpayClient;
 import com.vn.vitalcare.module.clinic.clinic.service.ClinicService;
 import com.vn.vitalcare.module.care.customer.service.CustomerService;
 import com.vn.vitalcare.module.care.serviceorder.repo.ServiceOrderRepository;
@@ -66,7 +65,7 @@ import org.springframework.transaction.annotation.Transactional;
  * issued when it is registered and paid before it queues (BF-02), and one bill
  * for the services ordered in the visit, a line each, paid before they are
  * done (BF-03). Each is paid
- * once — at the counter, by transfer, or online through VNPay — and the
+ * once — at the counter or by a bank transfer SePay reports — and the
  * clinic's revenue over a period.
  *
  * <p>Responses are built here, inside the transaction, because a bill's lines
@@ -77,14 +76,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class Invoices {
 
     private static final Logger log = LoggerFactory.getLogger(Invoices.class);
-    /** How long a VNPay payment URL stays usable (VnpayClient sets vnp_ExpireDate to 15 minutes). */
-    private static final java.time.Duration VNPAY_WINDOW = java.time.Duration.ofMinutes(15);
-
     private static final Set<String> SORTABLE = Set.of("id", "issuedAt", "status", "totalAmount");
     private static final Sort DEFAULT_SORT = Sort.by(Sort.Order.desc("issuedAt"), Sort.Order.desc("id"));
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyyMMdd");
-    /** The VNPay answer that means the money moved; anything else did not. */
-    private static final String VNPAY_OK = "00";
 
     private final InvoiceRepository invoices;
     private final PaymentRepository payments;
@@ -94,7 +88,6 @@ public class Invoices {
     private final CustomerService customerService;
     private final ClinicService clinicService;
     private final ClinicScope clinicScope;
-    private final VnpayClient vnpay;
     private final RowLevelSecurity rowLevel;
     private final EntityManager entityManager;
     private final ApplicationEventPublisher events;
@@ -109,7 +102,6 @@ public class Invoices {
                     CustomerService customerService,
                     ClinicService clinicService,
                     ClinicScope clinicScope,
-                    VnpayClient vnpay,
                     RowLevelSecurity rowLevel,
                     EntityManager entityManager,
                     ApplicationEventPublisher events,
@@ -122,7 +114,6 @@ public class Invoices {
         this.customerService = customerService;
         this.clinicService = clinicService;
         this.clinicScope = clinicScope;
-        this.vnpay = vnpay;
         this.rowLevel = rowLevel;
         this.entityManager = entityManager;
         this.events = events;
@@ -287,8 +278,7 @@ public class Invoices {
      * BF-03: an ordered service is billed at the price it was ordered at, and
      * done once paid. The services of one visit share one bill while it is
      * unpaid — a line each — so the desk takes the money once; a service
-     * ordered after that bill was paid starts a new one. A bill the patient is
-     * paying online right now is not added to: VNPay was asked for its total.
+     * ordered after that bill was paid starts a new one.
      */
     @Transactional
     public Invoice issueForOrder(ServiceOrder order) {
@@ -300,9 +290,7 @@ public class Invoices {
         var open = invoices.findOpenServiceBill(encounter.getId());
         if (open.isPresent()) {
             Invoice invoice = lock(open.get().getId());
-            boolean payingOnline = invoice.getPayments().stream()
-                    .anyMatch(payment -> payment.getStatus() == PaymentStatus.PENDING);
-            if (invoice.getStatus() == InvoiceStatus.UNPAID && !payingOnline) {
+            if (invoice.getStatus() == InvoiceStatus.UNPAID) {
                 invoice.addItem(InvoiceItem.forOrder(order));
                 return invoices.persist(invoice);
             }
@@ -411,14 +399,6 @@ public class Invoices {
         Invoice invoice = lock(id);
         if (invoice.getStatus() != InvoiceStatus.UNPAID) {
             throw new ConflictException("This bill is already settled");
-        }
-        // The patient may be on VNPay's page right now; taking cash too would charge them twice.
-        java.time.Instant since = clock.instant().minus(VNPAY_WINDOW);
-        boolean payingOnline = invoice.getPayments().stream().anyMatch(p -> p.getMethod() == PaymentMethod.VNPAY
-                && p.getStatus() == PaymentStatus.PENDING && p.getCreatedAt() != null && p.getCreatedAt().isAfter(since));
-        if (payingOnline) {
-            throw new ConflictException("The patient started paying online in the last 15 minutes; "
-                    + "wait for it to finish or expire before taking payment at the counter");
         }
         OffsetDateTime now = OffsetDateTime.now(clock);
         Payment payment = new Payment(invoice, invoice.getTotalAmount(), method, "QUAY-" + invoice.getId() + "-" + suffix());
@@ -533,102 +513,10 @@ public class Invoices {
                 .toList();
     }
 
-    public boolean onlinePaymentEnabled() {
-        return vnpay.enabled();
-    }
-
-    /**
-     * Starts paying the caller's own bill through VNPay: a pending attempt
-     * with a fresh reference, and the signed URL to send them to.
-     */
-    @Transactional
-    public String startVnpay(Long appointmentId, String clientIp) {
-        return startVnpayFor(ownExamInvoice(appointmentId), clientIp);
-    }
-
-    /** As {@link #startVnpay}, for any one of the caller's own bills: a service's too. */
-    @Transactional
-    public String startVnpayForInvoice(Long invoiceId, String clientIp) {
-        return startVnpayFor(ownInvoiceById(invoiceId), clientIp);
-    }
-
-    private String startVnpayFor(Invoice owned, String clientIp) {
-        if (!vnpay.enabled()) {
-            throw new ConflictException("Online payment is not set up for this clinic yet");
-        }
-        Invoice invoice = lock(owned.getId());
-        if (invoice.getStatus() != InvoiceStatus.UNPAID) {
-            throw new ConflictException("This bill is already settled");
-        }
-        String txnRef = invoice.getId() + "-" + suffix();
-        payments.save(new Payment(invoice, invoice.getTotalAmount(), PaymentMethod.VNPAY, txnRef));
-        return vnpay.paymentUrl(txnRef, Vnd.of(invoice.getTotalAmount()),
-                "Thanh toan hoa don " + invoice.getInvoiceNumber(), clientIp);
-    }
-
-    /**
-     * What VNPay told us about an attempt, from the customer's return or its
-     * server-to-server IPN — whichever arrives first settles it, the other
-     * finds it settled. Not scoped: the signature is the authority here.
-     */
-    @Transactional
-    public Settlement settleVnpay(Map<String, String> params) {
-        if (!vnpay.verify(params)) {
-            return Settlement.of(Settlement.Outcome.BAD_SIGNATURE, null);
-        }
-        var found = payments.findByTransactionCodeForUpdate(params.getOrDefault("vnp_TxnRef", ""));
-        if (found.isEmpty()) {
-            return Settlement.of(Settlement.Outcome.NOT_FOUND, null);
-        }
-        Payment payment = found.get();
-        Invoice invoice = payment.getInvoice();
-        Long appointmentId = invoice.getAppointment() == null ? null : invoice.getAppointment().getId();
-        BigDecimal amount;
-        try {
-            amount = new BigDecimal(params.getOrDefault("vnp_Amount", "")).movePointLeft(2);
-        } catch (NumberFormatException e) {
-            return Settlement.of(Settlement.Outcome.BAD_AMOUNT, appointmentId);
-        }
-        if (amount.compareTo(Vnd.of(payment.getAmount())) != 0) {
-            return Settlement.of(Settlement.Outcome.BAD_AMOUNT, appointmentId);
-        }
-        if (payment.getStatus() != PaymentStatus.PENDING) {
-            return Settlement.of(payment.getStatus() == PaymentStatus.PAID
-                    ? Settlement.Outcome.ALREADY_PAID : Settlement.Outcome.ALREADY_FAILED, appointmentId);
-        }
-
-        String code = params.get("vnp_ResponseCode");
-        String providerRef = params.get("vnp_TransactionNo");
-        boolean ok = VNPAY_OK.equals(code) && VNPAY_OK.equals(params.get("vnp_TransactionStatus"));
-        if (!ok) {
-            payment.fail(code, providerRef);
-            payments.save(payment);
-            return Settlement.of(Settlement.Outcome.FAILED, appointmentId);
-        }
-        OffsetDateTime now = OffsetDateTime.now(clock);
-        payment.succeed(now, code, providerRef);
-        payments.save(payment);
-        Invoice locked = lock(invoice.getId());
-        if (locked.getStatus() == InvoiceStatus.UNPAID) {
-            locked.markPaid(now);
-            invoices.persist(locked);
-            settled(locked, now);
-        } else {
-            // Money moved for a bill already settled (a second tab, an expired-looking URL paid
-            // anyway). Recorded as what happened, and said loudly so somebody refunds it.
-            log.warn("VNPay payment {} succeeded on invoice {} that was already {}: refund needed",
-                    payment.getTransactionCode(), locked.getInvoiceNumber(), locked.getStatus());
-        }
-        // ponytail: two VNPay tabs can still both succeed (only the counter waits
-        // for a pending attempt); the second is logged above and refunded by hand.
-        // Void older attempts through VNPay's querydr/refund API if that ever matters.
-        return Settlement.of(Settlement.Outcome.PAID, appointmentId);
-    }
-
     /**
      * A transfer SePay saw arrive on the clinic's account. The bill is the one
      * its {@code VC…} code names; it is settled when the money covers it. Not
-     * scoped: the webhook's signature is the authority, as VNPay's is.
+     * scoped: the webhook's signature is the authority.
      *
      * <p>Every transfer that names a bill is kept as a payment, under
      * {@code SEPAY-<SePay id>} (unique, so a re-sent webhook changes nothing):
@@ -683,16 +571,6 @@ public class Invoices {
         }
     }
 
-    /** What a gateway answer came to, and the appointment to send the customer back to. */
-    public record Settlement(Outcome outcome, Long appointmentId) {
-
-        public enum Outcome { PAID, FAILED, ALREADY_PAID, ALREADY_FAILED, NOT_FOUND, BAD_AMOUNT, BAD_SIGNATURE }
-
-        static Settlement of(Outcome outcome, Long appointmentId) {
-            return new Settlement(outcome, appointmentId);
-        }
-    }
-
     // --- helpers ------------------------------------------------------------------
 
     private Appointment ownAppointment(Long appointmentId) {
@@ -706,15 +584,6 @@ public class Invoices {
         }
         return invoices.findExamOf(appointment.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice for appointment", appointmentId));
-    }
-
-    /** One of the caller's bills (their own or a relative's), by id; anybody else's is not found. */
-    private Invoice ownInvoiceById(Long invoiceId) {
-        Customer customer = customerService.getForCurrentUser();
-        return invoices.findOwn(customer.getId()).stream()
-                .filter(invoice -> invoice.getId().equals(invoiceId))
-                .findFirst()
-                .orElseThrow(() -> new ResourceNotFoundException("Invoice", invoiceId));
     }
 
     /**
