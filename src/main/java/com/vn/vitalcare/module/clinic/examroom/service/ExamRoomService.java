@@ -67,4 +67,7 @@ public interface ExamRoomService {
      * checked it may end the visit.
      */
     void releaseFor(Appointment appointment);
+
+    /** Whether the doctor's session has them in a room right now: only then can the desk send a visit to them. */
+    boolean doctorSeeingNow(Long doctorId);
 }

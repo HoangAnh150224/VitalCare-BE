@@ -69,6 +69,7 @@ class AppointmentFlowUnitTest {
     private DoctorAvailabilityService availability;
     private RowLevelSecurity rowLevel;
     private ApplicationEventPublisher events;
+    private ExamRoomService rooms;
     private AppointmentServiceImpl service;
     private Employee doctor;
     private Customer patient;
@@ -85,8 +86,9 @@ class AppointmentFlowUnitTest {
         rowLevel = mock(RowLevelSecurity.class);
         events = mock(ApplicationEventPublisher.class);
         Clock clock = Clock.fixed(TODAY.atTime(7, 0).atZone(VN).toInstant(), VN);
+        rooms = mock(ExamRoomService.class);
         service = new AppointmentServiceImpl(repo, customers, clinics, employees, availability, rowLevel,
-                mock(ExamRoomService.class), events, clock);
+                rooms, events, clock);
 
         when(clinics.today()).thenReturn(TODAY);
         when(clinics.timeZone()).thenReturn(VN);
@@ -231,11 +233,140 @@ class AppointmentFlowUnitTest {
             assertNull(service.queueAhead(a), "not in the line before the fee is paid");
         }
 
+        /** The doctor is named in the check-in itself, so no free room calls the patient in between. */
+        @Test void chk04_checkInWithADoctorJoinsThatDoctorsLine() {
+            Employee followed = mock(Employee.class);
+            when(followed.getId()).thenReturn(5L);
+            when(followed.getClinicId()).thenReturn(CLINIC);
+            when(employees.doctor(5L)).thenReturn(followed);
+            when(rooms.doctorSeeingNow(5L)).thenReturn(true);
+            visit.setEmployee(null);
+            visit.markPaid(java.time.OffsetDateTime.now());
+            Appointment a = service.checkIn(7L, 5L);
+            assertEquals(AppointmentStatus.READY_FOR_EXAMINATION, a.getStatus());
+            assertEquals(followed, a.getEmployee());
+            ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+            verify(events, org.mockito.Mockito.times(2)).publishEvent(event.capture());
+            assertTrue(event.getAllValues().stream().anyMatch(
+                    e -> e instanceof ExamRoomEvents.QueueJoined joined && Long.valueOf(5L).equals(joined.doctorId())));
+        }
+
+        @Test void chk05_checkInWithADoctorNotInARoomIsRefusedAndNothingIsCheckedIn() {
+            when(employees.doctor(5L)).thenReturn(doctor);
+            when(rooms.doctorSeeingNow(5L)).thenReturn(false);
+            FieldValidationException e = assertThrows(FieldValidationException.class, () -> service.checkIn(7L, 5L));
+            assertEquals("That doctor is not in a room right now", e.getMessage());
+            assertEquals(AppointmentStatus.BOOKED, visit.getStatus());
+            verify(customers, never()).activateIfNeutral(any(), any());
+        }
+
         /** Paid online before arriving: checking in puts the visit straight in the line. */
         @Test void que03_paidCheckInIsReadyForExamination() {
             visit.markPaid(java.time.OffsetDateTime.now());
             Appointment a = service.checkIn(7L);
             assertEquals(AppointmentStatus.READY_FOR_EXAMINATION, a.getStatus());
+        }
+    }
+
+    @Nested
+    @DisplayName("Desk routing to a doctor (routeTo)")
+    class Routing {
+
+        private Appointment visit;
+
+        @BeforeEach
+        void paidAndWaitingInTheSharedLine() {
+            visit = new Appointment();
+            visit.setCustomer(patient);
+            visit.setClinic(clinics.get(CLINIC));
+            visit.setAppointmentDate(TODAY);
+            visit.setQueueNumber(3);
+            visit.markPaid(java.time.OffsetDateTime.now());
+            visit.checkIn(null, java.time.OffsetDateTime.now());
+            when(rowLevel.byId(eq(Appointment.class), any(), eq(7L))).thenReturn((root, q, cb) -> null);
+            when(repo.findOne(any(Specification.class))).thenReturn(Optional.of(visit));
+            when(employees.doctor(1L)).thenReturn(doctor);
+            when(rooms.doctorSeeingNow(1L)).thenReturn(true);
+        }
+
+        @Test void rt01_waitingVisitGoesToTheDoctorsLineAndKeepsItsNumber() {
+            Appointment a = service.routeTo(7L, 1L);
+            assertEquals(doctor, a.getEmployee());
+            assertEquals(3, a.getQueueNumber());
+            assertEquals(AppointmentStatus.READY_FOR_EXAMINATION, a.getStatus());
+            ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+            verify(events, org.mockito.Mockito.times(2)).publishEvent(event.capture());
+            assertTrue(event.getAllValues().stream().anyMatch(
+                    e -> e instanceof ExamRoomEvents.QueueJoined joined && Long.valueOf(1L).equals(joined.doctorId())));
+        }
+
+        @Test void rt02_doctorNotInARoomNowRefused() {
+            when(rooms.doctorSeeingNow(1L)).thenReturn(false);
+            FieldValidationException e = assertThrows(FieldValidationException.class, () -> service.routeTo(7L, 1L));
+            assertEquals("employeeId", e.field());
+            assertEquals("That doctor is not in a room right now", e.getMessage());
+            assertNull(visit.getEmployee());
+        }
+
+        @Test void rt03_doctorOfAnotherClinicRefused() {
+            Employee elsewhere = mock(Employee.class);
+            when(elsewhere.getClinicId()).thenReturn(UUID.randomUUID());
+            when(employees.doctor(2L)).thenReturn(elsewhere);
+            FieldValidationException e = assertThrows(FieldValidationException.class, () -> service.routeTo(7L, 2L));
+            assertEquals("Pick one of the clinic's doctors", e.getMessage());
+        }
+
+        @Test void rt04_unknownDoctorRefusedAsAFieldError() {
+            when(employees.doctor(9L)).thenThrow(new com.vn.vitalcare.shared.exception.ResourceNotFoundException("Doctor", 9L));
+            FieldValidationException e = assertThrows(FieldValidationException.class, () -> service.routeTo(7L, 9L));
+            assertEquals("employeeId", e.field());
+        }
+
+        @Test void rt05_noDoctorSendsItBackToTheSharedLine() {
+            visit.setEmployee(doctor);
+            Appointment a = service.routeTo(7L, null);
+            assertNull(a.getEmployee());
+            ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+            verify(events, org.mockito.Mockito.times(2)).publishEvent(event.capture());
+            assertTrue(event.getAllValues().stream().anyMatch(
+                    e -> e instanceof ExamRoomEvents.QueueJoined joined && joined.doctorId() == null));
+        }
+
+        @Test void rt06_checkedInButUnpaidIsRoutedWithoutJoiningALine() {
+            Appointment unpaid = new Appointment();
+            unpaid.setCustomer(patient);
+            unpaid.setClinic(clinics.get(CLINIC));
+            unpaid.setAppointmentDate(TODAY);
+            unpaid.checkIn(null, java.time.OffsetDateTime.now());
+            when(repo.findOne(any(Specification.class))).thenReturn(Optional.of(unpaid));
+            Appointment a = service.routeTo(7L, 1L);
+            assertEquals(AppointmentStatus.CHECKED_IN, a.getStatus());
+            assertEquals(doctor, a.getEmployee());
+            // Only the board is told: nobody joins a line before the fee is paid.
+            verify(events, org.mockito.Mockito.times(1)).publishEvent(any(Object.class));
+        }
+
+        @Test void rt07_notCheckedInYetRefused() {
+            Appointment booked = new Appointment();
+            booked.setAppointmentDate(TODAY);
+            when(repo.findOne(any(Specification.class))).thenReturn(Optional.of(booked));
+            ConflictException e = assertThrows(ConflictException.class, () -> service.routeTo(7L, 1L));
+            assertEquals("Only a visit waiting today can be sent to a doctor", e.getMessage());
+        }
+
+        @Test void rt08_referralStaysWithItsDoctor() {
+            visit.setReferredFrom(new Appointment());
+            ConflictException e = assertThrows(ConflictException.class, () -> service.routeTo(7L, 1L));
+            assertEquals("A referral or a patient back with results stays with their doctor", e.getMessage());
+        }
+
+        @Test void rt09_passedOverGoesToTheSharedLineButNotToAnotherDoctor() {
+            visit.setEmployee(doctor);
+            visit.callInto(null, java.time.OffsetDateTime.now());
+            visit.passOver(java.time.OffsetDateTime.now());
+            ConflictException e = assertThrows(ConflictException.class, () -> service.routeTo(7L, 1L));
+            assertEquals("This patient was already called; send the visit back to the shared line instead", e.getMessage());
+            assertNull(service.routeTo(7L, null).getEmployee());
         }
     }
 

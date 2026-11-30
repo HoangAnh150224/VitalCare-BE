@@ -110,8 +110,10 @@ public class AppointmentController {
     /** Records the arrival; a neutral customer becomes a patient in the same step. */
     @PostMapping("/{id}/check-in")
     @PreAuthorize("hasAuthority('" + Permissions.APPOINTMENTS_CHECK_IN + "')")
-    public AppointmentResponse checkIn(@PathVariable Long id) {
-        return AppointmentResponse.from(service.checkIn(id), rowLevel);
+    public AppointmentResponse checkIn(@PathVariable Long id,
+                                       @RequestBody(required = false) java.util.Map<String, Long> body) {
+        // Optional {"employeeId": 12}: the doctor whose line the visit joins; without it, the shared line.
+        return AppointmentResponse.from(service.checkIn(id, body == null ? null : body.get("employeeId")), rowLevel);
     }
 
     /** Corrects the reason and the desk's note. */
@@ -162,6 +164,16 @@ public class AppointmentController {
             throw new com.vn.vitalcare.shared.exception.FieldValidationException("customerId", "Pick a profile");
         }
         return AppointmentResponse.from(service.changeExaminee(id, customerId), rowLevel);
+    }
+
+    /**
+     * The desk sends a waiting visit to one doctor's line, or back to the shared one.
+     * Body: {@code {"employeeId": 12}}, or {@code {"employeeId": null}} for the shared line.
+     */
+    @PostMapping("/{id}/route")
+    @PreAuthorize("hasAuthority('" + Permissions.APPOINTMENTS_CHECK_IN + "')")
+    public AppointmentResponse route(@PathVariable Long id, @RequestBody java.util.Map<String, Long> body) {
+        return AppointmentResponse.from(service.routeTo(id, body.get("employeeId")), rowLevel);
     }
 
     @PostMapping("/{id}/reschedule")

@@ -238,6 +238,16 @@ public class RoomDispatcher {
                 .map(DoctorWorkingHours::getExamRoom);
     }
 
+    /**
+     * Whether the doctor is in a room at this moment: a session there now, not
+     * blocked off. A visit sent to anybody else would only be released again
+     * by {@link #releaseStranded}.
+     */
+    public boolean seeingNow(Long doctorId) {
+        LocalDateTime now = now();
+        return roomOfDoctor(doctorId, now).isPresent() && !isBlocked(doctorId, now);
+    }
+
     /** Now, as the clinic's wall clock reads it. */
     public LocalDateTime now() {
         return LocalDateTime.now(clock.withZone(clinicService.timeZone()));
