@@ -1,7 +1,7 @@
 package com.vn.vitalcare.config;
 
-import com.vn.vitalcare.care.clinic.ClinicProperties;
-import com.vn.vitalcare.care.registration.service.OtpProperties;
+import com.vn.vitalcare.module.clinic.clinic.service.ClinicProperties;
+import com.vn.vitalcare.module.care.registration.service.OtpProperties;
 import java.time.Clock;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;

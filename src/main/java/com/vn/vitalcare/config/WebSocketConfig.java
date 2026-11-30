@@ -1,6 +1,6 @@
 package com.vn.vitalcare.config;
 
-import com.vn.vitalcare.identity.auth.controller.StompAuthChannelInterceptor;
+import com.vn.vitalcare.module.security.auth.api.StompAuthChannelInterceptor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.simp.config.ChannelRegistration;
@@ -29,7 +29,7 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
  *
  * <p>{@code enableSimpleBroker} keeps subscriptions in this JVM. A message
  * raised on one node reaches a client connected to another only if whatever
- * raises it fans out over {@link com.vn.vitalcare.share.messaging.PostgresEventBus}
+ * raises it fans out over {@link com.vn.vitalcare.shared.messaging.PostgresEventBus}
  * and each node delivers to its own sessions — which is what
  * {@code AuthorityChangePublisher} does for {@code /user/queue/auth}. A
  * broadcast {@code /topic} does not get this for free: it only reaches
