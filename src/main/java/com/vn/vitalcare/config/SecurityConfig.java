@@ -1,9 +1,9 @@
 package com.vn.vitalcare.config;
 
-import com.vn.vitalcare.identity.auth.service.AuthorizationService;
-import com.vn.vitalcare.share.security.JwtProperties;
-import com.vn.vitalcare.share.security.JwtService;
-import com.vn.vitalcare.share.security.RestAuthenticationEntryPoint;
+import com.vn.vitalcare.module.security.auth.service.AuthorizationService;
+import com.vn.vitalcare.shared.security.JwtProperties;
+import com.vn.vitalcare.shared.security.JwtService;
+import com.vn.vitalcare.shared.security.RestAuthenticationEntryPoint;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
@@ -205,7 +205,7 @@ public class SecurityConfig {
     @Bean
     public JwtAuthenticationConverter jwtAuthenticationConverter(AuthorizationService authorizationService) {
         Converter<Jwt, Collection<GrantedAuthority>> authorities =
-                jwt -> authorizationService.authoritiesOf(jwt.getSubject());
+                jwt -> authorizationService.authoritiesOf(jwt.getSubject(), jwt.getIssuedAt());
 
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(authorities);

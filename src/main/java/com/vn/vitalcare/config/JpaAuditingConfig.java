@@ -1,7 +1,7 @@
 package com.vn.vitalcare.config;
 
-import com.vn.vitalcare.share.data.BaseEntity;
-import com.vn.vitalcare.share.security.CurrentUser;
+import com.vn.vitalcare.shared.data.BaseEntity;
+import com.vn.vitalcare.shared.security.CurrentUser;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.domain.AuditorAware;
