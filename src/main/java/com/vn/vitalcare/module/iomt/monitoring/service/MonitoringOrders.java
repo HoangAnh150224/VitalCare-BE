@@ -140,6 +140,30 @@ public class MonitoringOrders {
         return orders.persist(order);
     }
 
+    /** How often the patient's readings are kept from now on; the phone takes it up when it next connects the band. */
+    @Transactional
+    public MonitoringOrder setCycle(Long id, Integer minutes) {
+        if (minutes == null || !MonitoringOrder.CYCLES.contains(minutes)) {
+            throw new FieldValidationException("cycleMinutes", "Chu kỳ đo là 1, 5, 10 hoặc 30 phút.");
+        }
+        MonitoringOrder order = orders.findOne(Specification.allOf(rowLevel.byId(MonitoringOrder.class, Action.WRITE, id),
+                        BaseEntitySpecifications.notDeleted()))
+                .orElseThrow(() -> new ResourceNotFoundException("Monitoring order", id));
+        if (!order.isActive()) {
+            throw new ConflictException("Chỉ đổi được chu kỳ đo của chỉ định đang theo dõi.");
+        }
+        int before = order.getCycleMinutes();
+        order.setCycleMinutes(minutes);
+        events.publishEvent(new AuditEvent("monitoring_orders", id, "cycle",
+                Map.of("cycleMinutes", before), Map.of("cycleMinutes", minutes)));
+        return orders.persist(order);
+    }
+
+    /** The cycle the patient's phone keeps to: that of the monitoring that is on, the default without one. */
+    public int cycleOf(Long customerId) {
+        return orders.activeCycles(customerId).stream().findFirst().orElse(MonitoringOrder.DEFAULT_CYCLE);
+    }
+
     private static String blank(String v) {
         return v == null || v.isBlank() ? null : v.trim();
     }

@@ -136,6 +136,29 @@ class MonitoringOrdersUnitTest {
                 assertThrows(ConflictException.class, () -> service.end(5L, null)).getMessage());
     }
 
+    @Test void mo10_cycleIsTenMinutesUntilTheDoctorChangesIt_onlyWhileActive() {
+        MonitoringOrder active = new MonitoringOrder();
+        active.setStatus(MonitoringOrder.ACTIVE);
+        when(orders.findOne(any(Specification.class))).thenReturn(Optional.of(active));
+        assertEquals(10, active.getCycleMinutes());
+        assertEquals(5, service.setCycle(5L, 5).getCycleMinutes());
+        assertEquals("Chu kỳ đo là 1, 5, 10 hoặc 30 phút.",
+                assertThrows(FieldValidationException.class, () -> service.setCycle(5L, 7)).getMessage());
+        assertThrows(FieldValidationException.class, () -> service.setCycle(5L, null));
+        assertEquals(5, active.getCycleMinutes());
+        active.setStatus(MonitoringOrder.ENDED);
+        assertEquals("Chỉ đổi được chu kỳ đo của chỉ định đang theo dõi.",
+                assertThrows(ConflictException.class, () -> service.setCycle(5L, 30)).getMessage());
+        assertEquals(5, active.getCycleMinutes());
+    }
+
+    @Test void mo11_thePhoneKeepsToTheActiveOrdersCycle_theDefaultWithoutOne() {
+        when(orders.activeCycles(1L)).thenReturn(java.util.List.of(30));
+        when(orders.activeCycles(2L)).thenReturn(java.util.List.of());
+        assertEquals(30, service.cycleOf(1L));
+        assertEquals(10, service.cycleOf(2L));
+    }
+
     @Test void mo09_unknownOrderIs404() {
         when(orders.findOne(any(Specification.class))).thenReturn(Optional.empty());
         assertThrows(ResourceNotFoundException.class, () -> service.end(9L, null));

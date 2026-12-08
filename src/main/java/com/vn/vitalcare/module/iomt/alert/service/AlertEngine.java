@@ -135,6 +135,15 @@ public class AlertEngine {
                 worded ? alert.threshold() : null);
     }
 
+    /**
+     * The rules a reading of this patient is held against, for the patient's own phone: it keeps every
+     * stored record that breaks one as it is instead of averaging it into its cycle.
+     */
+    @Transactional(readOnly = true)
+    public List<AlertRule> rulesFor(Long customerId, UUID clinicId) {
+        return applicable(rules.findApplicable(customerId, clinicId));
+    }
+
     /** BR-21: for a measure and direction, the patient's own rules, if there are any, else the clinic's. */
     static List<AlertRule> applicable(List<AlertRule> all) {
         Set<String> ownKeys = all.stream().filter(AlertRule::isPatientRule)

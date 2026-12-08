@@ -172,7 +172,7 @@ Kết quả trả về giống mục trên.
 | Publish trạng thái | `vitalcare/devices/{deviceCode}/status` với `{ "battery": 80, "firmware": "1.2.0" }` |
 | Nhận kết quả | subscribe `vitalcare/devices/{deviceCode}/ack`, nhận lại kết quả như mục 3 |
 
-Mỗi thiết bị chỉ được publish lên topic của chính mình. Nếu thiết bị không gửi gì trong 5 phút, hệ thống đánh dấu OFFLINE và báo cho bệnh nhân.
+Mỗi thiết bị chỉ được publish lên topic của chính mình. Nếu thiết bị không gửi gì trong 35 phút, hệ thống đánh dấu OFFLINE và báo cho bệnh nhân.
 
 ### Cấu hình EMQX (Railway)
 Server đọc broker theo các biến môi trường sau. Nếu không đặt `APP_MQTT_URL` thì phần MQTT tắt và chỉ còn REST.
