@@ -122,6 +122,57 @@ class EmergencyEscalationTest {
     }
 
     @Test
+    @DisplayName("One call per episode: a second measure going critical while the first alert is open rings nobody again")
+    void secondCriticalMeasureJoinsTheSameEpisode() {
+        when(permissions.findInForceOf(any(), any())).thenReturn(List.of(grant(true)));
+        when(notices.existsOpenEpisode(org.mockito.ArgumentMatchers.eq(37L), org.mockito.ArgumentMatchers.eq(101L), any()))
+                .thenReturn(true);
+
+        escalation.on(new AlertEvents.Raised(5L, null, 37L, Alert.CRITICAL, true));
+
+        assertThat(saved).isEmpty();
+        verify(notifier, org.mockito.Mockito.never()).notify(any(), any(), anyString(), anyString(), anyString(), anyString());
+        verify(actions).save(any());
+    }
+
+    @Test
+    @DisplayName("The call and the SMS read every vital sign of the reading: SpO2, heart rate and temperature")
+    void callReadsEveryVitalSign() {
+        com.vn.vitalcare.domain.iomt.vitals.VitalSigns reading = new com.vn.vitalcare.domain.iomt.vitals.VitalSigns();
+        reading.setSpo2(new java.math.BigDecimal("85.00"));
+        reading.setHeartRate(128);
+        reading.setTemperature(new java.math.BigDecimal("31.20"));
+        reading.setBodyTemperature(new java.math.BigDecimal("38.60"));
+        ReflectionTestUtils.setField(alert, "vitalSign", reading);
+        EmergencyNotice n = new EmergencyNotice();
+        n.setAlert(alert);
+        n.setCustomer(patient);
+        n.setRecipient(caregiver);
+        n.setEmergencyPhone("+84912345678");
+        n.setStatus(EmergencyNotice.PENDING);
+
+        escalation.escalate(n, NOW);
+
+        verify(channels).call("+84912345678",
+                "VitalCare cảnh báo khẩn: Trần Thu Trang có chỉ số nguy hiểm. "
+                        + "SpO2 85 phần trăm, nhịp tim 128 lần mỗi phút, nhiệt độ cơ thể 38,6 độ.");
+        verify(channels).sms("+84912345678",
+                "VitalCare KHAN CAP: Tran Thu Trang co chi so nguy hiem "
+                        + "(SpO2 85%, nhip tim 128 lan/phut, nhiet do co the 38.6 do C). Vui long lien he ngay hoac goi 115.");
+    }
+
+    @Test
+    @DisplayName("Without a body temperature the skin temperature is read, and said to be the skin's")
+    void skinTemperatureIsNamedAsSuch() {
+        com.vn.vitalcare.domain.iomt.vitals.VitalSigns reading = new com.vn.vitalcare.domain.iomt.vitals.VitalSigns();
+        reading.setSpo2(new java.math.BigDecimal("86"));
+        reading.setTemperature(new java.math.BigDecimal("31.5"));
+        assertThat(EmergencyEscalation.vitals(reading, true)).isEqualTo("SpO2 86 phần trăm, nhiệt độ da 31,5 độ");
+        assertThat(EmergencyEscalation.vitals(new com.vn.vitalcare.domain.iomt.vitals.VitalSigns(), true)).isNull();
+        assertThat(EmergencyEscalation.vitals(null, false)).isNull();
+    }
+
+    @Test
     @DisplayName("A warning, or a caregiver not sharing alerts, gets no emergency")
     void notForWarningsOrWithoutAlerts() {
         when(permissions.findInForceOf(any(), any())).thenReturn(List.of(grant(false)));
