@@ -228,6 +228,12 @@ public class AppointmentServiceImpl implements AppointmentService {
     @Override
     @Transactional
     public Appointment checkIn(Long id) {
+        return checkIn(id, null);
+    }
+
+    @Override
+    @Transactional
+    public Appointment checkIn(Long id, Long doctorId) {
         // USING through the write scope: an appointment the desk may see but
         // not change is a 404.
         Appointment appointment = find(id, Action.WRITE);
@@ -238,6 +244,10 @@ public class AppointmentServiceImpl implements AppointmentService {
             throw new ConflictException("An appointment can only be checked in on its own date");
         }
 
+        // Named before the visit can join a line: a fee paid online puts it there the moment it is checked in.
+        if (doctorId != null) {
+            appointment.setEmployee(doctorInARoom(appointment, doctorId));
+        }
         appointment.checkIn(CurrentUser.id().orElse(null), OffsetDateTime.now(clock));
         rowLevel.checkWritable(appointment);
         customerService.activateIfNeutral(appointment.getCustomer(), PatientActivationSource.CHECK_IN);
@@ -317,6 +327,58 @@ public class AppointmentServiceImpl implements AppointmentService {
         }
         events.publishEvent(new ExamRoomEvents.QueueJoined(saved.getClinicId(), doctorIdOf(saved)));
         return saved;
+    }
+
+    @Override
+    @Transactional
+    public Appointment routeTo(Long id, Long doctorId) {
+        Appointment appointment = find(id, Action.WRITE);
+        boolean waiting = appointment.getStatus() == AppointmentStatus.CHECKED_IN
+                || appointment.getStatus() == AppointmentStatus.READY_FOR_EXAMINATION;
+        if (!waiting || !appointment.getAppointmentDate().equals(today())) {
+            throw new ConflictException("Only a visit waiting today can be sent to a doctor");
+        }
+        if (appointment.getReferredFrom() != null || appointment.getReturnedAt() != null) {
+            throw new ConflictException("A referral or a patient back with results stays with their doctor");
+        }
+        if (doctorId == null) {
+            appointment.setEmployee(null);
+        } else {
+            // Called once and passed over, the visit is that room's doctor's; sent elsewhere it would wait where no sweep looks.
+            if (appointment.getSkippedAt() != null) {
+                throw new ConflictException("This patient was already called; send the visit back to the shared line instead");
+            }
+            appointment.setEmployee(doctorInARoom(appointment, doctorId));
+        }
+        rowLevel.checkWritable(appointment);
+        Appointment saved = repository.persist(appointment);
+        events.publishEvent(new ExamRoomEvents.BoardChanged(saved.getClinicId()));
+        // Paid already: the line it joined may have a free room waiting for exactly this person.
+        if (saved.getStatus() == AppointmentStatus.READY_FOR_EXAMINATION) {
+            events.publishEvent(new ExamRoomEvents.QueueJoined(saved.getClinicId(), doctorIdOf(saved)));
+        }
+        return saved;
+    }
+
+    /**
+     * The doctor the desk may send this visit to: one of its clinic's, in a room
+     * right now. Anybody else would call nobody, and the sweep would only
+     * release the visit again.
+     */
+    private Employee doctorInARoom(Appointment appointment, Long doctorId) {
+        Employee doctor;
+        try {
+            doctor = employeeService.doctor(doctorId);
+        } catch (ResourceNotFoundException e) {
+            throw new FieldValidationException("employeeId", "Pick one of the clinic's doctors");
+        }
+        if (!appointment.getClinicId().equals(doctor.getClinicId())) {
+            throw new FieldValidationException("employeeId", "Pick one of the clinic's doctors");
+        }
+        if (!examRooms.doctorSeeingNow(doctorId)) {
+            throw new FieldValidationException("employeeId", "That doctor is not in a room right now");
+        }
+        return doctor;
     }
 
     @Override

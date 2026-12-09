@@ -33,6 +33,10 @@ public class MonitoringOrder extends BaseEntity {
     public static final String ACTIVE = "ACTIVE";
     public static final String ENDED = "ENDED";
 
+    /** The cycles a doctor may choose, in minutes; {@link #DEFAULT_CYCLE} unless changed. */
+    public static final java.util.Set<Integer> CYCLES = java.util.Set.of(1, 5, 10, 30);
+    public static final int DEFAULT_CYCLE = 10;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "id")
@@ -78,6 +82,10 @@ public class MonitoringOrder extends BaseEntity {
 
     @Column(name = "end_note")
     private String endNote;
+
+    /** Minutes between two kept readings: the phone syncs and averages the band's records over this long. */
+    @Column(name = "cycle_minutes", nullable = false)
+    private int cycleMinutes = DEFAULT_CYCLE;
 
     public MonitoringOrder() {
     }
@@ -193,5 +201,13 @@ public class MonitoringOrder extends BaseEntity {
 
     public void setEndNote(String endNote) {
         this.endNote = endNote;
+    }
+
+    public int getCycleMinutes() {
+        return cycleMinutes;
+    }
+
+    public void setCycleMinutes(int cycleMinutes) {
+        this.cycleMinutes = cycleMinutes;
     }
 }

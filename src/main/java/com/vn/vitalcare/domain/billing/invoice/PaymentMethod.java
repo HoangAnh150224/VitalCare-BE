@@ -4,7 +4,11 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 import java.util.Locale;
 
-/** How a payment was made: at the counter in cash or by transfer, or online through VNPay. Lower-case on the wire, upper-case in the database. */
+/**
+ * How a payment was made: in cash at the counter, or by bank transfer (at the counter or reported by SePay).
+ * {@code VNPAY} is no longer offered; the value stays because earlier payments were recorded with it.
+ * Lower-case on the wire, upper-case in the database.
+ */
 public enum PaymentMethod {
 
     CASH,

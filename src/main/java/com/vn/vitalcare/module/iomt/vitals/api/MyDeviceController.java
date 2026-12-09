@@ -25,25 +25,47 @@ import org.springframework.web.bind.annotation.RestController;
 public class MyDeviceController {
 
     private final MyDevices myDevices;
+    private final com.vn.vitalcare.module.iomt.monitoring.service.MonitoringOrders orders;
+    private final com.vn.vitalcare.module.iomt.alert.service.AlertEngine alertEngine;
 
-    public MyDeviceController(MyDevices myDevices) {
+    public MyDeviceController(MyDevices myDevices,
+                              com.vn.vitalcare.module.iomt.monitoring.service.MonitoringOrders orders,
+                              com.vn.vitalcare.module.iomt.alert.service.AlertEngine alertEngine) {
+        this.orders = orders;
+        this.alertEngine = alertEngine;
         this.myDevices = myDevices;
+    }
+
+    /** One alert rule the wearer's readings are held against: the value is BELOW or ABOVE the threshold. */
+    public record Threshold(String metric, String operator, java.math.BigDecimal threshold) {
     }
 
     public record MyDevice(Long deviceId, String deviceCode, String deviceType, String model, Long customerId,
                            String customerName, OffsetDateTime assignedAt, OffsetDateTime expectedReturnAt,
                            String connectivity, Integer batteryLevel, String firmwareVersion,
                            OffsetDateTime lastSeenAt, OffsetDateTime lastSyncAt, OffsetDateTime pairedAt,
-                           boolean pairedWithMe) {
+                           boolean pairedWithMe, int cycleMinutes, List<Threshold> thresholds) {
 
-        static MyDevice of(DeviceAssignment worn, Long me) {
+        static MyDevice of(DeviceAssignment worn, Long me, int cycleMinutes, List<Threshold> thresholds) {
             MedicalDevice d = worn.getDevice();
             return new MyDevice(d.getId(), d.getDeviceCode(), d.getDeviceType(), d.getModel(),
                     worn.getCustomer().getId(), worn.getCustomer().getFullName(), worn.getAssignedAt(),
                     worn.getExpectedReturnAt(), d.getConnectivity(), d.getBatteryLevel(), d.getFirmwareVersion(),
                     d.getLastSeenAt(), d.getLastSyncAt(), d.getPairedAt(),
-                    me != null && me.equals(d.getPairedByUserId()));
+                    me != null && me.equals(d.getPairedByUserId()), cycleMinutes, thresholds);
         }
+    }
+
+    /**
+     * The device as its wearer's phone sees it, with the cycle of the wearer's monitoring and the rules
+     * the wearer's readings are held against.
+     */
+    private MyDevice view(DeviceAssignment worn) {
+        Long wearer = worn.getCustomer().getId();
+        return MyDevice.of(worn, com.vn.vitalcare.shared.security.CurrentUser.id().orElse(null),
+                orders.cycleOf(wearer),
+                alertEngine.rulesFor(wearer, worn.getDevice().getClinicId()).stream()
+                        .map(r -> new Threshold(r.getMetric(), r.getOperator(), r.getThreshold())).toList());
     }
 
     public record PairRequest(String deviceCode) {
@@ -52,27 +74,25 @@ public class MyDeviceController {
     @GetMapping
     @PreAuthorize("hasAuthority('" + Permissions.MY_DEVICES_READ + "')")
     public List<MyDevice> list() {
-        Long me = com.vn.vitalcare.shared.security.CurrentUser.id().orElse(null);
-        return myDevices.worn().stream().map(w -> MyDevice.of(w, me)).toList();
+        return myDevices.worn().stream().map(this::view).toList();
     }
 
     @GetMapping("/{code}")
     @PreAuthorize("hasAuthority('" + Permissions.MY_DEVICES_READ + "')")
     public MyDevice get(@PathVariable String code) {
-        return MyDevice.of(myDevices.wornByCode(code), com.vn.vitalcare.shared.security.CurrentUser.id().orElse(null));
+        return view(myDevices.wornByCode(code));
     }
 
     @PostMapping("/pair")
     @PreAuthorize("hasAuthority('" + Permissions.MY_DEVICES_WRITE + "')")
     public MyDevice pair(@RequestBody PairRequest request) {
-        return MyDevice.of(myDevices.pair(request.deviceCode()),
-                com.vn.vitalcare.shared.security.CurrentUser.id().orElse(null));
+        return view(myDevices.pair(request.deviceCode()));
     }
 
     @DeleteMapping("/{code}/pair")
     @PreAuthorize("hasAuthority('" + Permissions.MY_DEVICES_WRITE + "')")
     public MyDevice unpair(@PathVariable String code) {
-        return MyDevice.of(myDevices.unpair(code), com.vn.vitalcare.shared.security.CurrentUser.id().orElse(null));
+        return view(myDevices.unpair(code));
     }
 
     /** Readings collected by the phone from the device; see docs/mobile-api.md. */

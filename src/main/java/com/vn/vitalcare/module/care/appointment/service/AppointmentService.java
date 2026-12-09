@@ -57,6 +57,22 @@ public interface AppointmentService {
     Appointment referFrom(Appointment origin, Long doctorId, String reason);
 
     /**
+     * The desk sends a visit waiting today to one doctor's own line (a patient
+     * that doctor follows, say), or with no doctor back to the clinic's shared
+     * line. Its place among those waiting does not change: still by when the
+     * fee was paid. Only a doctor of the visit's clinic who is in a room now;
+     * a referral or a patient back with results stays where it is.
+     */
+    Appointment routeTo(Long id, Long doctorId);
+
+    /**
+     * {@link #checkIn(Long)}, naming the doctor in the same step (as {@link #routeTo}): a visit whose fee
+     * was paid online joins a line the moment it is checked in, and a free room would call it before the
+     * desk could say whose it is. Null for the clinic's shared line.
+     */
+    Appointment checkIn(Long id, Long doctorId);
+
+    /**
      * How many people the doctor will call before this visit: its place in the
      * same order the rooms call in. Null unless it is checked in for today.
      */

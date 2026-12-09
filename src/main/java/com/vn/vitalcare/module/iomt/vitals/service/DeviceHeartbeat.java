@@ -30,7 +30,7 @@ public class DeviceHeartbeat {
     private final Duration offlineAfter;
 
     public DeviceHeartbeat(MedicalDeviceRepository devices, DeviceAssignmentRepository assignments, Notifier notifier,
-                           Clock clock, @Value("${app.iomt.offline-after:5m}") Duration offlineAfter) {
+                           Clock clock, @Value("${app.iomt.offline-after:35m}") Duration offlineAfter) {
         this.devices = devices;
         this.assignments = assignments;
         this.notifier = notifier;

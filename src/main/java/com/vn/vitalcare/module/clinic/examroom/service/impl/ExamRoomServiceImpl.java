@@ -311,6 +311,11 @@ public class ExamRoomServiceImpl implements ExamRoomService {
     }
 
     @Override
+    public boolean doctorSeeingNow(Long doctorId) {
+        return dispatcher.seeingNow(doctorId);
+    }
+
+    @Override
     @Transactional
     public void releaseFor(Appointment appointment) {
         if (appointment.getExamRoom() == null) {

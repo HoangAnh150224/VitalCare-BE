@@ -34,4 +34,13 @@ public interface EmergencyNoticeRepository extends JpaRepository<EmergencyNotice
     List<EmergencyNotice> findDue(@Param("cutoff") OffsetDateTime cutoff, Pageable page);
 
     boolean existsByAlertIdAndRecipientId(Long alertId, Long recipientId);
+
+    /**
+     * Whether this caregiver was already told, since {@code since}, of a critical reading of this patient on an
+     * alert the clinic has not closed: the same episode, so a second measure going critical does not ring again.
+     */
+    @Query("select count(n) > 0 from EmergencyNotice n where n.customer.id = :customerId and n.recipient.id = :recipientId"
+            + " and n.notifiedAt >= :since and n.alert.status in ('OPEN', 'ACKNOWLEDGED')")
+    boolean existsOpenEpisode(@Param("customerId") Long customerId, @Param("recipientId") Long recipientId,
+                              @Param("since") OffsetDateTime since);
 }

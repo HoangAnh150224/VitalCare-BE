@@ -36,12 +36,13 @@ public class MonitoringOrderController {
      */
     public record OrderResponse(Long id, Long customerId, String customerName, Long encounterId, String reason,
                                 String decision, String consentNote, String status, OffsetDateTime decidedAt,
-                                String orderedByName, OffsetDateTime endedAt, String endNote) {
+                                String orderedByName, OffsetDateTime endedAt, String endNote,
+                                int cycleMinutes) {
         static OrderResponse of(MonitoringOrder o) {
             return new OrderResponse(o.getId(), o.getCustomer().getId(), o.getCustomer().getFullName(),
                     o.getEncounter() == null ? null : o.getEncounter().getId(), o.getReason(), o.getDecision(),
                     o.getConsentNote(), o.getStatus(), o.getDecidedAt(), o.getOrderedByName(), o.getEndedAt(),
-                    o.getEndNote());
+                    o.getEndNote(), o.getCycleMinutes());
         }
     }
 
@@ -65,5 +66,15 @@ public class MonitoringOrderController {
     @org.springframework.transaction.annotation.Transactional
     public OrderResponse end(@PathVariable Long id, @RequestBody(required = false) Map<String, String> body) {
         return OrderResponse.of(orders.end(id, body == null ? null : body.get("note")));
+    }
+
+    public record CycleRequest(Integer cycleMinutes) {
+    }
+
+    @PostMapping("/{id}/cycle")
+    @PreAuthorize("hasAuthority('" + Permissions.MONITORING_ORDERS_WRITE + "')")
+    @org.springframework.transaction.annotation.Transactional
+    public OrderResponse cycle(@PathVariable Long id, @RequestBody CycleRequest body) {
+        return OrderResponse.of(orders.setCycle(id, body.cycleMinutes()));
     }
 }

@@ -23,4 +23,9 @@ public interface MonitoringOrderRepository extends SecuredRepository<MonitoringO
     @Query("select count(o) > 0 from MonitoringOrder o where o.customer.id = :customerId and o.status = 'ACTIVE'"
             + " and o.deletedAt is null")
     boolean hasActive(@Param("customerId") Long customerId);
+
+    /** The cycle of the patient's monitoring that is on, if any (not scoped: read for the patient's own phone). */
+    @Query("select o.cycleMinutes from MonitoringOrder o where o.customer.id = :customerId and o.status = 'ACTIVE'"
+            + " and o.deletedAt is null order by o.decidedAt desc")
+    List<Integer> activeCycles(@Param("customerId") Long customerId);
 }

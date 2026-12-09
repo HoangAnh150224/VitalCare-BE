@@ -196,3 +196,5 @@ databaseChangeLog:
       file: db/changelog/changes/132-kan-132-first-aid-content-admin-only.sql
   - include:
       file: db/changelog/changes/153-kan-153-front-desk-assigns-care-team.sql
+  - include:
+      file: db/changelog/changes/154-monitoring-cycle.sql
